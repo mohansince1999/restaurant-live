@@ -1,104 +1,37 @@
-# Mr. Biriyaniwala
+# Mr. Biriyani (மிஸ்டர் பிரியாணி)
 
-A scroll-driven one-page site for a Hyderabadi dum biryani restaurant. Every animation is tied to the scroll position: dishes open, explode and change as you move down the page.
+A scroll-driven website for a Hyderabadi dum biryani restaurant in Adelaide. Nothing plays on its own: every dish opens, bursts and changes as you scroll.
 
-The design, copy and food imagery were rebuilt from a screen recording of the design. The dish animations are image sequences cut out of that recording.
+**Live site: https://mohansince1999.github.io/restaurant-live**
 
-## Run it
+## Website features
 
-Needs Node 20.19 or newer (or 22.12 and up).
+- **Scroll-scrubbed dishes.** Eight dishes share one pinned stage. Scrolling moves each one frame by frame, from sealed pot to lifted lid to a full burst of rice, chicken and spice. Frames are eased and cross-faded, so the motion stays fluid rather than stepping.
+- **A hero that changes with the dish.** Crossing into the next dish rolls the number, name and price behind a mask, swaps the giant word letter by letter (Biriyani, Makhani, Tandoori, Seekh, Tikka, Dal, Naan, Lassi) and shifts the accent colour to match the food.
+- **The Table.** A side list of all eight dishes that tracks where you are and jumps to any dish on click.
+- **Scroll-reactive marquee.** Two rows of kitchen words run in opposite directions and speed up with the scroll.
+- **Word-by-word storytelling.** The dum paragraph lights up one word at a time, with small pictures growing into the sentence.
+- **Sideways walk through the method.** A pinned horizontal track carries five cards across the screen.
+- **BIRIYANI window.** The word itself becomes a window onto the biryani, zooms open to fill the screen, then the pot seals itself again.
+- **Spice list that follows your reading.** The spice at the reading line is highlighted, names scramble in through Tamil letters, and a pinned spice picture moves with the list.
+- **Menu with previews.** Dish names type themselves in, a picture of the dish follows the cursor, and the full menu sits in six tabs.
+- **Tandoor section.** The temperature counts up to 480°C while embers drift across the page.
+- **Butter. Ghee. Patience.** A pinned ghee pour where the three words arrive one by one and dish cards float up through the splash.
+- **Live open status.** A clock in Adelaide time and an open or closed indicator worked out from the opening hours.
+- **Built for phones and tablets.** The hero stacks (dish on top, copy under it, the big word at the foot), section links move into a full-screen menu, the menu tabs become a swipeable row, and phones load a lighter set of frames. Sideways phones get their own two-column hero.
+- **Steaming-pot loader.** On every load or refresh a handi with steam rising off it covers the page until the fonts and the first dish are ready, with a progress line, so nothing half-built ever shows.
+- **English and Tamil.** The name and the kitchen words appear in both: Mr. Biriyani / மிஸ்டர் பிரியாணி.
+- **Smooth scrolling and reduced-motion support.** With reduced motion switched on, nothing eases, loops or slides: every state simply appears.
+- **Shows where you are.** The menu highlights the section on screen, and every button responds to a press.
 
-```bash
-npm install
-npm run dev
-```
+## Special content
 
-The dev server opens on `http://127.0.0.1:5176`.
-
-```bash
-npm run build     # production build into dist/
-npm run preview   # serve the build locally
-```
-
-The build uses relative paths (`base: './'`), so `dist/` can be hosted from any folder.
-
-## What is on the page
-
-| Section | What happens on scroll |
-| --- | --- |
-| Hero | Pinned stage with eight dishes. Scroll scrubs each dish frame by frame; crossing into the next dish swaps the number, title, price, accent colour and the big word. |
-| Marquee | Two rows running in opposite directions, pushed along by scroll speed. |
-| 01 The Dum | A paragraph that lights up word by word, with small inline pictures. |
-| 02 Five Steps | Pinned horizontal track of five cards. |
-| BIRIYANI | The word works as a window onto the biryani, zooms open, then the pot seals itself again. |
-| 03 In the Handi | Eleven spices beside a pinned spice picture; the row at the reading line is highlighted. |
-| 04 The Menu | Eight featured rows with a picture that follows the cursor, then a tabbed full menu. |
-| 05 From the Tandoor | Temperature counts up, embers drift, three cards scrub. |
-| Butter. Ghee. Patience. | Pinned ghee pour with three words arriving and dish cards floating up. |
-| 06 House Rules | A small quote carousel. |
-| 07 Visit | Live Adelaide clock, open or closed status, hours and contact. |
-
-## Where things live
-
-```
-index.html          page markup
-src/
-  main.js           fonts, smooth scroll, header behaviour
-  hero.js           the pinned eight-dish hero
-  sections.js       every section below the hero
-  seq.js            image-sequence loader and canvas helpers
-  data.js           all copy, prices, menu items and colours
-  style.css         all styles
-public/
-  seq/d1 … d8       frames for the eight dishes
-  seq/spice         spice loop
-  seq/ghee          ghee pour
-  img/              stills and the visit background
-tools/              scripts that cut the frames out of the recording
-```
-
-### Changing content
-
-All text, prices, menu items and per-dish colours are in `src/data.js`. Nothing else needs to change for a copy edit.
-
-Opening hours and the time zone are in `HOURS` at the bottom of that file; the open or closed status in the header and the visit section is worked out from it.
-
-### Changing the image sequences
-
-Each folder in `public/seq` holds numbered frames (`000.webp`, `001.webp`, …). If you replace a sequence with a different number of frames, update its count in `COUNTS` at the top of `src/seq.js`, and the `frames` value for that dish in `src/data.js`.
-
-Frames load coarse to fine (first frame, then every eighth, fourth, second, then the rest), so a fast scroll always has something close to draw.
-
-## Placeholder content
-
-These are stand-ins and should be replaced with the real details before the site goes live:
-
-- Phone number `0400 000 000` and the Instagram handle.
-- The address, which only says "Adelaide, South Australia".
-- Menu items in every tab except Biryani.
-- House rules 2 to 4.
-
-## Known limits
-
-- The source recording was 1152 × 720, so the food imagery is soft on large screens. Swapping in higher-resolution frames is a drop-in change (see above).
-- The lower edge of each hero dish fades out, because the big word covered it in the recording.
-- The ghee pour runs until the splash and then holds; the display text that was baked into those frames has been erased, which leaves the liquid behind the words slightly blurred.
-- Image sequences total about 14 MB. They load progressively, but this is a heavy page for a slow connection.
-
-## Regenerating the frames
-
-Only needed if the crops themselves have to change. The scripts in `tools/` are specific to the original recording: frame ranges and crop boxes are hard-coded.
-
-Requirements: Google Chrome, `playwright-core`, and Python 3 with Pillow and numpy. `tools/extract.mjs` has two machine-specific paths written into it, one to a `playwright-core` install (line 7) and one to Chrome (line 41); change both to match your machine.
-
-```bash
-node tools/extract.mjs recording.mp4 frames
-python3 tools/hero_seq.py frames public/seq
-python3 tools/assets.py frames public
-```
-
-`extract.mjs` drives headless Chrome to save every frame as a JPEG, so no ffmpeg is needed.
-
-## Built with
-
-[Vite](https://vite.dev), [GSAP](https://gsap.com) with ScrollTrigger, [Lenis](https://lenis.darkroom.engineering), and the Fraunces, Instrument Sans, JetBrains Mono and Noto Serif Devanagari typefaces from [Fontsource](https://fontsource.org).
+- **Eight signature dishes:** Chicken Dum Biryani, Butter Chicken, Tandoori Chicken, Lamb Seekh Kebab, Paneer Tikka, Dal Makhani, Garlic Butter Naan and Mango Lassi.
+- **The Dum.** How every handi starts the night before and why it is sealed with dough and left alone on low fire.
+- **Five steps, one lid:** Marinate (மசாலா), Parboil (அரிசி), Layer (அடுக்கு), Seal (தம்), Lift (மணம்).
+- **Eleven whole spices,** each with its Tamil name and what it does in the pot: saffron, green and black cardamom, clove, cinnamon, star anise, bay leaf, mace, shahi jeera, black pepper and kewra.
+- **Full menu:** 35 items across Biryani, Tandoor, Curries, Breads, Sides & Sweets and Drinks, with vegetarian and non-vegetarian marks and prices in rupees (₹).
+- **From the tandoor:** Tandoori Chicken, Seekh Kebab and Paneer Tikka off a 480°C clay oven.
+- **House rules.** Four kitchen rules, starting with "No handi leaves the kitchen until it has rested ten minutes off the fire."
+- **The numbers:** 90 minutes on dum, 11 whole spices, 480°C tandoor heat, 12 hours of marinade.
+- **Visit:** open 11:30 AM to 11:00 PM every day in Adelaide, South Australia.

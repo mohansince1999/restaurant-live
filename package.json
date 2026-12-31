@@ -1,22 +1,26 @@
 {
-  "name": "mr-biriyaniwala",
+  "homepage": "https://mohansince1999.github.io/restaurant-live",
+  "name": "mr-biriyani",
   "private": true,
   "version": "1.0.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "predeploy": "npm run build",
+    "deploy": "gh-pages -d dist"
   },
   "dependencies": {
     "@fontsource-variable/fraunces": "^6.0.2",
     "@fontsource-variable/instrument-sans": "^6.0.0",
     "@fontsource-variable/jetbrains-mono": "^6.0.1",
-    "@fontsource-variable/noto-serif-devanagari": "^6.0.0",
+    "@fontsource-variable/noto-serif-tamil": "^6.0.1",
     "gsap": "^3.15.1",
     "lenis": "^1.3.32"
   },
   "devDependencies": {
+    "gh-pages": "^6.3.0",
     "vite": "^8.4.6"
   }
 }

@@ -2,7 +2,7 @@
 import gsap from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import { DISHES, MARQUEE, DUM_TEXT, STEPS, SPICES, MENU, TANDOOR, FLOATERS, RULES, STATS, HOURS } from './data.js';
-import { seq, asset, drawFit, fitCanvas } from './seq.js';
+import { seq, asset, drawFit, fitCanvas, drawSeq, Eased } from './seq.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -11,26 +11,54 @@ const lerp = (a, b, t) => a + (b - a) * t;
 const pad2 = (n) => String(n).padStart(2, '0');
 const pad3 = (n) => String(n).padStart(3, '0');
 const ease = (t) => t * t * (3 - 2 * t);
+// Blurring large text every frame is costly on phone GPUs; touch devices get the same reveals
+// with opacity and movement only.
+const CAN_BLUR = !matchMedia('(pointer: coarse)').matches;
+const FW = 720; // every sequence frame is 720 x 448, except the full-screen ghee pour
+const FH = 448;
 
-// Run `render` on the next tick, but only while `el` is near the screen.
-function stage(el, render) {
+// Run `render(progress, moving)` while `el` is near the screen. The scroll progress handed to
+// set() is chased over a few frames rather than applied at once, so scroll-linked pictures
+// glide instead of stepping. With reduced motion it is applied immediately.
+function stage(el, render, reduce = false) {
   let dirty = true;
   let near = false;
+  const e = new Eased(reduce ? 1 : 0.2, 0.0004);
   new IntersectionObserver(
-    ([e]) => {
-      near = e.isIntersecting;
+    ([en]) => {
+      near = en.isIntersecting;
       if (near) dirty = true;
     },
     { rootMargin: '25% 0px' },
   ).observe(el);
-  gsap.ticker.add(() => {
-    if (near && dirty) {
+  gsap.ticker.add((_, dt) => {
+    if (!near) return;
+    const moved = e.step(dt);
+    if (moved || dirty) {
       dirty = false;
-      render();
+      render(e.v, e.moving);
     }
   });
   window.addEventListener('resize', () => (dirty = true));
-  return () => (dirty = true);
+  return {
+    touch: () => (dirty = true),
+    set: (p) => {
+      e.set(p);
+      dirty = true;
+    },
+  };
+}
+
+// Re-run layout maths on resize. On touch devices a height-only resize is ignored: phones fire
+// those constantly as the address bar slides in and out.
+function onWidthChange(fn) {
+  const touch = matchMedia('(pointer: coarse)').matches;
+  let w = window.innerWidth;
+  window.addEventListener('resize', () => {
+    if (touch && window.innerWidth === w) return;
+    w = window.innerWidth;
+    fn();
+  });
 }
 
 // Call `fn` once, shortly before `el` scrolls into view.
@@ -49,7 +77,7 @@ function whenNear(el, fn, margin = '120% 0px') {
 
 /* ---------------- marquee ---------------- */
 
-function initMarquee(lenis) {
+function initMarquee(lenis, reduce) {
   const rows = $$('[data-marquee]').map((track, r) => {
     const set = MARQUEE[+track.dataset.marquee]
       .map((t, i) => `<span class="${i % 2 ? 'o' : ''}">${t}</span><i>✦</i>`)
@@ -60,15 +88,18 @@ function initMarquee(lenis) {
   const measure = () => rows.forEach((r) => (r.w = r.track.scrollWidth / 4));
   measure();
   document.fonts.ready.then(measure);
-  window.addEventListener('resize', measure);
+  onWidthChange(measure);
 
   let near = false;
   new IntersectionObserver(([e]) => (near = e.isIntersecting), { rootMargin: '20% 0px' }).observe($('.marquee'));
+  let vel = 0;
   gsap.ticker.add((_, dt) => {
     if (!near) return;
-    const v = lenis.velocity || 0;
+    // follow the scroll speed loosely, so a flick does not make the rows lurch
+    vel += ((lenis.velocity || 0) - vel) * 0.12;
+    const drift = reduce ? 0 : dt * 0.035; // no self-running motion when reduced motion is on
     rows.forEach((r) => {
-      r.x += r.dir * (dt * 0.035 + v * 0.55);
+      r.x += r.dir * (drift + vel * 0.55);
       r.x = (((r.x % r.w) + r.w) % r.w) - r.w;
       r.track.style.transform = `translate3d(${r.x}px,0,0)`;
     });
@@ -100,11 +131,12 @@ function initDum() {
       state[i] = t;
       const s = items[i].style;
       if (items[i].classList.contains('dum__pill')) {
-        s.width = `${t * 2}em`;
+        // the space is always reserved; only transform and opacity change
+        s.transform = `scale(${0.5 + 0.5 * t})`;
         s.opacity = t;
       } else {
         s.opacity = 0.12 + 0.88 * t;
-        s.filter = t > 0 && t < 1 ? `blur(${((1 - t) * 4).toFixed(2)}px)` : 'none';
+        if (CAN_BLUR) s.filter = t > 0 && t < 1 ? `blur(${((1 - t) * 4).toFixed(2)}px)` : 'none';
       }
     }
   }
@@ -114,7 +146,7 @@ function initDum() {
 
 /* ---------------- 02 five steps ---------------- */
 
-function initSteps() {
+function initSteps(reduce) {
   const section = $('.steps');
   const track = $('[data-steps-track]');
   const bar = $('[data-steps-bar]');
@@ -125,7 +157,7 @@ function initSteps() {
       <div class="step__media">${s.seq ? '<canvas></canvas>' : `<img src="${asset(s.img)}" alt="" loading="lazy" />`}</div>
       <div class="step__text">
         <span class="step__n">${pad2(i + 1)}</span>
-        <h3 class="step__t">${s.title}<span lang="hi">${s.hi}</span></h3>
+        <h3 class="step__t">${s.title}<span lang="ta">${s.ta}</span></h3>
         <p class="step__d">${s.desc}</p>
       </div>`;
     track.appendChild(el);
@@ -139,20 +171,22 @@ function initSteps() {
     travel = Math.max(0, track.scrollWidth - window.innerWidth);
     section.style.height = `${window.innerHeight + travel * 1.15}px`;
   }
-  function render() {
+  function render(pe, moving) {
+    // the track itself stays locked to the scroll; only the pictures inside ease
     track.style.transform = `translate3d(${-travel * p}px,0,0)`;
     bar.style.transform = `scaleX(${p})`;
     cards.forEach((c) => {
       // a little drift inside each frame as it crosses the screen
-      c.media.style.transform = `translate3d(${lerp(3, -3, p)}%,0,0) scale(1.08)`;
+      c.media.style.transform = `translate3d(${lerp(3, -3, pe)}%,0,0) scale(1.08)`;
       if (!c.sq) return;
-      const img = c.sq.get(Math.round(lerp(c.range[0], c.range[1], p)));
-      if (!img) return;
       fitCanvas(c.canvas);
-      drawFit(c.ctx, img, c.canvas.width, c.canvas.height, { ax: 0.5, ay: 0.5 });
+      drawSeq(c.ctx, c.sq, lerp(c.range[0], c.range[1], pe), moving, (img) =>
+        drawFit(c.ctx, img, c.canvas.width, c.canvas.height, { ax: 0.5, ay: 0.5 }),
+      );
     });
   }
-  const touch = stage(section, render);
+  const st = stage(section, render, reduce);
+  const touch = st.touch;
   cards.forEach((c) => c.sq && c.sq.onFrame(touch));
   whenNear(section, () => cards.forEach((c) => c.sq && c.sq.load()));
 
@@ -161,23 +195,24 @@ function initSteps() {
     layout();
     ScrollTrigger.refresh();
   });
-  window.addEventListener('resize', layout);
+  onWidthChange(() => {
+    layout();
+    ScrollTrigger.refresh();
+  });
   ScrollTrigger.create({
     trigger: section,
     start: 'top top',
     end: 'bottom bottom',
-    invalidateOnRefresh: true,
-    onRefresh: layout,
     onUpdate: (s) => {
       p = s.progress;
-      touch();
+      st.set(p);
     },
   });
 }
 
 /* ---------------- lid: the BIRIYANI mask ---------------- */
 
-function initLid() {
+function initLid(reduce) {
   const section = $('.lid');
   const canvas = $('[data-lid-canvas]');
   const ctx = canvas.getContext('2d');
@@ -186,9 +221,8 @@ function initLid() {
   const bctx = buf.getContext('2d');
   const sq = seq('d1');
   const WORD = 'BIRIYANI';
-  let p = 0;
 
-  function render() {
+  function render(p, moving) {
     fitCanvas(canvas);
     const W = canvas.width;
     const H = canvas.height;
@@ -199,24 +233,28 @@ function initLid() {
     const a = clamp(p / 0.5); // the word opens up
     const b = clamp((p - 0.6) / 0.3); // the pot seals itself again
     const last = sq.count - 1;
-    const frame = b > 0 ? Math.round(lerp(last, 0, ease(b))) : Math.round(lerp(26, last, a));
-    const img = sq.get(frame);
+    const pos = b > 0 ? lerp(last, 0, ease(b)) : lerp(26, last, a);
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.globalCompositeOperation = 'source-over';
     ctx.globalAlpha = 1;
     ctx.clearRect(0, 0, W, H);
-    if (!img) return;
+    if (!sq.pair(pos)) return;
 
     // picture, with its edges melted into black
-    const s = Math.min((W * 0.94) / img.width, (H * 0.74) / img.height) * lerp(1.1, 1, ease(a));
-    const iw = img.width * s;
-    const ih = img.height * s;
+    // upright screens let the picture run past the sides, so the pot is not a postage stamp
+    const upright = H > W;
+    const base = upright
+      ? Math.min((W * 1.42) / FW, (H * 0.5) / FH)
+      : Math.min((W * 0.94) / FW, (H * 0.74) / FH);
+    const s = base * lerp(1.1, 1, ease(a));
+    const iw = FW * s;
+    const ih = FH * s;
     const ix = (W - iw) / 2;
-    const iy = (H - ih) * 0.3;
+    const iy = (H - ih) * (upright ? 0.4 : 0.3);
     bctx.setTransform(1, 0, 0, 1, 0, 0);
     bctx.fillStyle = '#000';
     bctx.fillRect(0, 0, W, H);
-    bctx.drawImage(img, ix, iy, iw, ih);
+    drawSeq(bctx, sq, pos, moving, (img) => bctx.drawImage(img, ix, iy, iw, ih));
     const edge = (x0, y0, x1, y1, rx, ry, rw, rh) => {
       const g = bctx.createLinearGradient(x0, y0, x1, y1);
       g.addColorStop(0, '#000');
@@ -265,23 +303,20 @@ function initLid() {
     caption.style.transform = `translate3d(0,${(1 - ease(c)) * 40}px,0)`;
   }
 
-  const touch = stage(section, render);
-  sq.onFrame(touch);
-  document.fonts.ready.then(touch);
+  const st = stage(section, render, reduce);
+  sq.onFrame(st.touch);
+  document.fonts.ready.then(st.touch);
   ScrollTrigger.create({
     trigger: section,
     start: 'top top',
     end: 'bottom bottom',
-    onUpdate: (s) => {
-      p = s.progress;
-      touch();
-    },
+    onUpdate: (s) => st.set(s.progress),
   });
 }
 
 /* ---------------- 03 spices ---------------- */
 
-const GLYPHS = 'कखगचजटडतदनपबमयरलवशसहअइउएओ◌ािीुेोंABCDEFGHKMNPRSTXYZ✦';
+const GLYPHS = 'கஙசஞடணதநபமயரலவழளறனஅஆஇஈஉஊஎஏஐஒஓABCDEFGHKMNPRSTXYZ✦';
 function scramble(el, text, duration = 900) {
   const t0 = performance.now();
   const chars = [...text];
@@ -309,7 +344,7 @@ function initSpices(reduce) {
       <span class="spice__no">${pad2(i + 1)}</span>
       <div>
         <h3 class="spice__name" aria-label="${s.name}">${s.name}</h3>
-        <span class="spice__sub"><span class="deva" lang="hi">${s.hi}</span> · ${s.tr}</span>
+        <span class="spice__sub"><span class="ta" lang="ta">${s.ta}</span> · ${s.tr}</span>
       </div>
       <p class="spice__desc">${s.desc}</p>
     </li>`,
@@ -330,11 +365,9 @@ function initSpices(reduce) {
     rows.forEach((r) => io.observe(r));
   }
 
-  let p = 0;
   let active = -1;
-  function render() {
-    const img = sq.get(Math.round(p * (sq.count - 1)));
-    if (img) ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+  function render(p, moving) {
+    drawSeq(ctx, sq, p * (sq.count - 1), moving, (img) => ctx.drawImage(img, 0, 0, canvas.width, canvas.height));
     // the row nearest the reading line is the active one
     const line = window.innerHeight * 0.46;
     let best = 0;
@@ -353,17 +386,14 @@ function initSpices(reduce) {
       count.textContent = pad2(best + 1);
     }
   }
-  const touch = stage($('.spices'), render);
-  sq.onFrame(touch);
+  const st = stage($('.spices'), render, reduce);
+  sq.onFrame(st.touch);
   whenNear($('.spices'), () => sq.load());
   ScrollTrigger.create({
     trigger: list,
     start: 'top 75%',
     end: 'bottom 35%',
-    onUpdate: (s) => {
-      p = s.progress;
-      touch();
-    },
+    onUpdate: (s) => st.set(s.progress),
   });
 }
 
@@ -496,26 +526,22 @@ function initTandoor(reduce) {
     const canvas = $('canvas', el);
     return { ...t, canvas, ctx: canvas.getContext('2d'), sq: seq(t.seq) };
   });
-  let p = 0;
-  function render() {
+  function render(p, moving) {
     cards.forEach((c) => {
-      const img = c.sq.get(Math.round(lerp(c.range[0], c.range[1], p)));
-      if (!img) return;
       fitCanvas(c.canvas);
-      drawFit(c.ctx, img, c.canvas.width, c.canvas.height, { ax: c.ax, ay: c.ay, zoom: 1.12 });
+      drawSeq(c.ctx, c.sq, lerp(c.range[0], c.range[1], p), moving, (img) =>
+        drawFit(c.ctx, img, c.canvas.width, c.canvas.height, { ax: c.ax, ay: c.ay, zoom: 1.12 }),
+      );
     });
   }
-  const touch = stage(wrap, render);
-  cards.forEach((c) => c.sq.onFrame(touch));
+  const st = stage(wrap, render, reduce);
+  cards.forEach((c) => c.sq.onFrame(st.touch));
   whenNear(section, () => cards.forEach((c) => c.sq.load()));
   ScrollTrigger.create({
     trigger: wrap,
     start: 'top 92%',
     end: 'bottom 8%',
-    onUpdate: (s) => {
-      p = s.progress;
-      touch();
-    },
+    onUpdate: (s) => st.set(s.progress),
   });
 
   // temperature counts up once
@@ -575,7 +601,7 @@ function initTandoor(reduce) {
 
 /* ---------------- butter. ghee. patience. ---------------- */
 
-function initGhee() {
+function initGhee(reduce) {
   const section = $('.ghee');
   const canvas = $('[data-ghee-canvas]');
   const ctx = canvas.getContext('2d');
@@ -585,7 +611,6 @@ function initGhee() {
   const floats = FLOATERS.map((f) => {
     const el = document.createElement('figure');
     el.className = `floater${f.tall ? ' is-tall' : ''}`;
-    el.style.width = `${f.w}vw`;
     el.style.margin = '0';
     el.innerHTML = `<div class="floater__img"><img src="${asset(f.src)}" alt="" loading="lazy" style="object-position:${f.pos}" /></div><span>${f.label}</span>`;
     wrap.appendChild(el);
@@ -597,40 +622,61 @@ function initGhee() {
     { at: 0.2, from: 1 },
     { at: 0.34, from: -1 },
   ];
-  let p = 0;
-  function render() {
+  function render(p, moving) {
     fitCanvas(canvas);
     const W = canvas.width;
     const H = canvas.height;
-    const img = sq.get(Math.round(clamp(p / 0.6) * (sq.count - 1)));
+    const pos = clamp(p / 0.6) * (sq.count - 1);
     ctx.clearRect(0, 0, W, H);
-    if (img) drawFit(ctx, img, W, H, { ax: 0.5, ay: 0.5, zoom: 1 + 0.07 * clamp((p - 0.55) / 0.45) });
+    const zoom = 1 + 0.07 * clamp((p - 0.55) / 0.45);
+    if (H > W) {
+      // Upright screens: filling the height would zoom far into the middle of the pour. Keep the
+      // pour as a band behind the words instead, and melt its top and bottom into the black.
+      const s = ((W * 1.75) / 1152) * zoom;
+      const iw = 1152 * s;
+      const ih = 720 * s;
+      const iy = (H - ih) / 2 - H * 0.01;
+      drawSeq(ctx, sq, pos, moving, (img) => ctx.drawImage(img, (W - iw) / 2, iy, iw, ih));
+      const melt = (y0, y1) => {
+        const g = ctx.createLinearGradient(0, y0, 0, y1);
+        g.addColorStop(0, '#000');
+        g.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = g;
+        ctx.fillRect(0, Math.min(y0, y1) - 1, W, Math.abs(y1 - y0) + 2);
+      };
+      melt(iy, iy + ih * 0.22);
+      melt(iy + ih, iy + ih * 0.8);
+    } else {
+      drawSeq(ctx, sq, pos, moving, (img) => drawFit(ctx, img, W, H, { ax: 0.5, ay: 0.5, zoom }));
+    }
 
     const dim = 1 - 0.68 * clamp((p - 0.66) / 0.2);
     words.forEach((w, i) => {
       const t = ease(clamp((p - LINES[i].at) / 0.13));
       w.style.opacity = t * dim;
       w.style.transform = `translate3d(${(1 - t) * LINES[i].from * 9}vw,0,0)`;
-      w.style.filter = t < 1 ? `blur(${((1 - t) * 16).toFixed(1)}px)` : 'none';
+      if (CAN_BLUR) w.style.filter = t < 1 ? `blur(${((1 - t) * 16).toFixed(1)}px)` : 'none';
     });
     const vh = window.innerHeight / 100;
     const vw = window.innerWidth / 100;
-    floats.forEach((f) => {
+    const narrow = window.innerWidth <= 860 && window.innerHeight > window.innerWidth;
+    floats.forEach((f, i) => {
+      // narrow screens: two columns hugging the edges, with larger cards
+      const w = narrow ? (f.tall ? 27 : 36) : f.w;
+      const x = narrow ? (i % 2 ? 100 - w - 5 : 5) : f.x;
       const y = 104 - f.rate * Math.max(0, p - f.from);
-      f.el.style.transform = `translate3d(${f.x * vw}px,${y * vh}px,0)`;
+      f.el.style.width = `${w}vw`;
+      f.el.style.transform = `translate3d(${x * vw}px,${y * vh}px,0)`;
     });
   }
-  const touch = stage(section, render);
-  sq.onFrame(touch);
+  const st = stage(section, render, reduce);
+  sq.onFrame(st.touch);
   whenNear(section, () => sq.load());
   ScrollTrigger.create({
     trigger: section,
     start: 'top top',
     end: 'bottom bottom',
-    onUpdate: (s) => {
-      p = s.progress;
-      touch();
-    },
+    onUpdate: (s) => st.set(s.progress),
   });
 }
 
@@ -653,12 +699,11 @@ function initRules(reduce) {
     if (animate && !reduce)
       gsap.from(quote.children, {
         opacity: 0,
-        y: 16,
-        filter: 'blur(10px)',
-        duration: 0.8,
-        ease: 'power3.out',
-        stagger: 0.04,
-        clearProps: 'filter',
+        y: 14,
+        ...(CAN_BLUR ? { filter: 'blur(10px)', clearProps: 'filter' } : {}),
+        duration: 0.7,
+        ease: 'power2.out',
+        stagger: 0.035,
       });
   }
   show(0, false);
@@ -684,8 +729,8 @@ function initVisit(reduce) {
   const clock = $('[data-clock]');
   const openText = $('[data-open-text]');
   const openDot = $('[data-open-dot]');
-  const navStatus = $('[data-status]');
-  const navText = $('[data-status-text]');
+  const navStatus = $$('[data-status]'); // header and the small-screen menu
+  const navText = $$('[data-status-text]');
   function tick() {
     const now = new Date();
     clock.textContent = fmt.format(now).replace(/\s?([ap])\.?m\.?/i, (_, c) => ` ${c.toLowerCase()}m`);
@@ -694,9 +739,9 @@ function initVisit(reduce) {
     const isOpen = mins >= HOURS.open[0] * 60 + HOURS.open[1] && mins < HOURS.close[0] * 60 + HOURS.close[1];
     const text = isOpen ? 'Open · closes 11:00' : 'Closed · opens 11:30';
     openText.textContent = text;
-    navText.textContent = text;
+    navText.forEach((n) => (n.textContent = text));
     openDot.classList.toggle('is-open', isOpen);
-    navStatus.classList.toggle('is-open', isOpen);
+    navStatus.forEach((n) => n.classList.toggle('is-open', isOpen));
   }
   tick();
   setInterval(tick, 15000);
@@ -711,7 +756,7 @@ function initVisit(reduce) {
   };
   fitMark();
   document.fonts.ready.then(fitMark);
-  window.addEventListener('resize', fitMark);
+  onWidthChange(fitMark);
 
   if (reduce) return;
   gsap.to('.visit__bg', {
@@ -721,11 +766,11 @@ function initVisit(reduce) {
   });
   gsap.from('.stat', {
     opacity: 0,
-    y: 26,
-    duration: 0.9,
-    ease: 'power3.out',
-    stagger: 0.08,
-    scrollTrigger: { trigger: '.visit__stats', start: 'top 88%' },
+    y: 16,
+    duration: 0.6,
+    ease: 'power2.out',
+    stagger: 0.07,
+    scrollTrigger: { trigger: '.visit__stats', start: 'top 90%', once: true },
   });
   gsap.from('[data-mark]', {
     yPercent: 100,
@@ -734,35 +779,64 @@ function initVisit(reduce) {
   });
 }
 
-/* ---------------- headings that rise into place ---------------- */
+/* ---------------- things that arrive as you reach them ---------------- */
 
+// Short rises and fades: a small offset reads as a fade rather than a slide, deceleration on
+// arrival, and each thing plays once.
 function initReveals(reduce) {
   if (reduce) return;
   $$('.menu .h1, .tandoor .h1, .spices .h2, .steps .h2, .visit__h').forEach((h) => {
     gsap.from(h, {
       opacity: 0,
-      y: 46,
-      filter: 'blur(8px)',
-      duration: 1.2,
-      ease: 'power3.out',
-      clearProps: 'filter',
-      scrollTrigger: { trigger: h, start: 'top 88%' },
+      y: 22,
+      duration: 0.8,
+      ease: 'power2.out',
+      scrollTrigger: { trigger: h, start: 'top 90%', once: true },
     });
   });
   $$('.label').forEach((l) => {
-    gsap.from(l, { opacity: 0, x: -14, duration: 0.9, ease: 'power3.out', scrollTrigger: { trigger: l, start: 'top 92%' } });
+    gsap.from(l, {
+      opacity: 0,
+      x: -10,
+      duration: 0.6,
+      ease: 'power2.out',
+      scrollTrigger: { trigger: l, start: 'top 92%', once: true },
+    });
   });
+  // lists and cards come in as small staggered groups
+  ['.spice', '.tcard', '.visit__card, .visit__info > div', '.visit__cta .btn', '.foot__cols > div', '.menu__head .body, .tandoor__head .body'].forEach(
+    (sel) => {
+      const els = $$(sel);
+      if (!els.length) return;
+      gsap.set(els, { opacity: 0, y: 14 });
+      ScrollTrigger.batch(els, {
+        start: 'top 93%',
+        once: true,
+        onEnter: (batch) =>
+          // clear the inline transform afterwards so hover and pressed styles still apply
+          gsap.to(batch, {
+            opacity: 1,
+            y: 0,
+            duration: 0.55,
+            ease: 'power1.out',
+            stagger: 0.07,
+            overwrite: true,
+            clearProps: 'transform',
+          }),
+      });
+    },
+  );
 }
 
 export function initSections({ lenis, reduce }) {
-  initMarquee(lenis);
+  initMarquee(lenis, reduce);
   initDum();
-  initSteps();
-  initLid();
+  initSteps(reduce);
+  initLid(reduce);
   initSpices(reduce);
   initMenu(reduce);
   initTandoor(reduce);
-  initGhee();
+  initGhee(reduce);
   initRules(reduce);
   initVisit(reduce);
   initReveals(reduce);

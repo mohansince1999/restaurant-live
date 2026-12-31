@@ -19,8 +19,13 @@ function pump() {
       pump();
     };
     img.onload = () => {
-      job.ok(img);
-      done();
+      const publish = () => {
+        job.ok(img);
+        done();
+      };
+      // Decode before handing the frame over, so the first time it is drawn does not stall a frame.
+      if (img.decode) img.decode().then(publish, publish);
+      else publish();
     };
     img.onerror = done;
     img.src = job.url;
@@ -29,6 +34,11 @@ function pump() {
 
 // frame counts of every sequence in public/seq
 const COUNTS = { d1: 78, d2: 70, d3: 70, d4: 71, d5: 69, d6: 70, d7: 72, d8: 69, spice: 28, ghee: 27 };
+
+// On phones, or when the visitor asked to save data, the long dish sequences load every second
+// frame. pair() cross-fades between whatever has arrived, so nothing else has to know.
+const LIGHT =
+  matchMedia('(max-width: 860px)').matches || (navigator.connection && navigator.connection.saveData === true);
 
 const registry = new Map();
 
@@ -61,7 +71,8 @@ export class Sequence {
     this.requested = true;
     const seen = new Set();
     const order = [];
-    for (const step of [this.count, 8, 4, 2, 1]) {
+    const steps = LIGHT && this.count >= 60 ? [this.count, 8, 4, 2] : [this.count, 8, 4, 2, 1];
+    for (const step of steps) {
       for (let i = 0; i < this.count; i += step) {
         if (!seen.has(i)) {
           seen.add(i);
@@ -92,9 +103,75 @@ export class Sequence {
     }
     return null;
   }
+
+  // The loaded frames either side of a fractional position, and how far between them it sits.
+  pair(pos) {
+    pos = Math.max(0, Math.min(this.count - 1, pos));
+    let lo = Math.floor(pos);
+    while (lo >= 0 && !this.imgs[lo]) lo--;
+    let hi = Math.ceil(pos);
+    while (hi < this.count && !this.imgs[hi]) hi++;
+    const a = lo >= 0 ? this.imgs[lo] : null;
+    const b = hi < this.count ? this.imgs[hi] : null;
+    if (!a && !b) return null;
+    if (!a) return { a: b, b: null, t: 0 };
+    if (!b || hi === lo) return { a, b: null, t: 0 };
+    return { a, b, t: (pos - lo) / (hi - lo) };
+  }
 }
 
 export const seq = (dir) => Sequence.get(dir);
+
+// Paint position `pos` of a sequence through `draw(img)`. While the position is moving the two
+// neighbouring frames are cross-faded, which turns stepped frames into continuous motion; once
+// it settles a single frame is shown, so nothing rests as a double exposure.
+export function drawSeq(ctx, sq, pos, moving, draw) {
+  const pr = sq.pair(pos);
+  if (!pr) return false;
+  ctx.globalAlpha = 1;
+  if (!pr.b || !moving) {
+    draw(!pr.b || pr.t < 0.5 ? pr.a : pr.b);
+    return true;
+  }
+  draw(pr.a);
+  ctx.globalAlpha = pr.t;
+  draw(pr.b);
+  ctx.globalAlpha = 1;
+  return true;
+}
+
+// A value that chases its target a little every frame, at the same pace on any refresh rate.
+// Scroll positions fed through one of these stop arriving as jumps.
+export class Eased {
+  constructor(rate = 0.2, eps = 0.0005) {
+    this.rate = rate;
+    this.eps = eps;
+    this.v = 0;
+    this.t = 0;
+  }
+
+  set(t) {
+    this.t = t;
+  }
+
+  jump(t) {
+    this.t = t;
+    this.v = t;
+  }
+
+  get moving() {
+    return this.v !== this.t;
+  }
+
+  // Advance by dt milliseconds. Returns true when the value changed.
+  step(dt) {
+    if (this.v === this.t) return false;
+    const d = this.t - this.v;
+    if (this.rate >= 1 || Math.abs(d) < this.eps) this.v = this.t;
+    else this.v += d * (1 - Math.pow(1 - this.rate, Math.min(dt, 100) / 16.667));
+    return true;
+  }
+}
 
 // Draw an image into a w x h box, covering or containing it.
 export function drawFit(ctx, img, w, h, { fit = 'cover', ax = 0.5, ay = 0.5, zoom = 1 } = {}) {

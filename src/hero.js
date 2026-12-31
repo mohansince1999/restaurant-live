@@ -3,10 +3,12 @@
 import gsap from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import { DISHES } from './data.js';
-import { seq } from './seq.js';
+import { seq, drawSeq, Eased } from './seq.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const pad2 = (n) => String(n).padStart(2, '0');
+const FW = 720;
+const FH = 448;
 
 export function initHero({ lenis, reduce }) {
   const root = $('.hero');
@@ -29,10 +31,15 @@ export function initHero({ lenis, reduce }) {
 
   const seqs = DISHES.map((_, i) => seq(`d${i + 1}`));
   let cur = 0;
-  let frame = 0;
-  let drawn = null; // last image put on the canvas
-  let fade = null; // { img, t } outgoing dish during a crossfade
+  // Frame position within the current dish. It chases the scroll position instead of jumping
+  // to it, and drawSeq cross-fades between frames, so the dish moves continuously.
+  const scrub = new Eased(reduce ? 1 : 0.24, 0.01);
+  let fade = null; // { t } while the previous dish dissolves out
   let dirty = true;
+  const snap = document.createElement('canvas'); // the outgoing dish, frozen for the dissolve
+  snap.width = FW;
+  snap.height = FH;
+  const sctx = snap.getContext('2d');
 
   seqs.forEach((s, i) =>
     s.onFrame(() => {
@@ -57,21 +64,18 @@ export function initHero({ lenis, reduce }) {
 
   // ----- canvas -----
   function render() {
-    const img = seqs[cur].get(frame);
-    if (!img) return;
-    ctx.globalAlpha = 1;
-    ctx.clearRect(0, 0, 720, 448);
-    ctx.drawImage(img, 0, 0, 720, 448);
-    drawn = img;
-    if (fade && fade.t < 1 && fade.img) {
+    ctx.clearRect(0, 0, FW, FH);
+    drawSeq(ctx, seqs[cur], scrub.v, scrub.moving, (img) => ctx.drawImage(img, 0, 0, FW, FH));
+    if (fade && fade.t < 1) {
       const s = 1 + 0.06 * fade.t;
       ctx.globalAlpha = 1 - fade.t;
-      ctx.drawImage(fade.img, 360 - 360 * s, 224 - 224 * s, 720 * s, 448 * s);
+      ctx.drawImage(snap, FW / 2 - (FW / 2) * s, FH / 2 - (FH / 2) * s, FW * s, FH * s);
       ctx.globalAlpha = 1;
     }
   }
-  gsap.ticker.add(() => {
-    if (!dirty) return;
+  gsap.ticker.add((_, dt) => {
+    const moved = scrub.step(dt);
+    if (!moved && !dirty) return;
     dirty = false;
     render();
   });
@@ -88,12 +92,17 @@ export function initHero({ lenis, reduce }) {
     neu.className = 'roll__i';
     neu.textContent = text;
     wrap.appendChild(neu);
+    if (reduce) {
+      if (old) old.remove();
+      return;
+    }
     if (old) {
       gsap.killTweensOf(old);
       Object.assign(old.style, { position: 'absolute', left: '0', top: '0' });
-      gsap.to(old, { yPercent: -112 * dir, duration: 0.45, ease: 'power3.in', delay, onComplete: () => old.remove() });
+      // leaving is quicker than arriving, and accelerates away
+      gsap.to(old, { yPercent: -112 * dir, duration: 0.4, ease: 'power3.in', delay, onComplete: () => old.remove() });
     }
-    gsap.fromTo(neu, { yPercent: 118 * dir }, { yPercent: 0, duration: 0.85, ease: 'expo.out', delay: delay + 0.14 });
+    gsap.fromTo(neu, { yPercent: 118 * dir }, { yPercent: 0, duration: 0.85, ease: 'expo.out', delay: delay + 0.12 });
   }
 
   function setWord(text, dir, first = false) {
@@ -103,24 +112,28 @@ export function initHero({ lenis, reduce }) {
       w.remove();
     });
     const old = olds[olds.length - 1];
-    if (old) {
-      gsap.killTweensOf(old.children);
-      gsap.to(old.children, {
-        yPercent: -105 * dir,
-        duration: 0.5,
-        ease: 'power3.in',
-        stagger: 0.022,
-        onComplete: () => old.remove(),
-      });
-    }
     const w = document.createElement('span');
     w.className = 'hw';
     w.innerHTML = [...text].map((c) => `<span class="hl">${c}</span>`).join('');
     wordEl.appendChild(w);
+    if (reduce) {
+      if (old) old.remove();
+      return;
+    }
+    if (old) {
+      gsap.killTweensOf(old.children);
+      gsap.to(old.children, {
+        yPercent: -105 * dir,
+        duration: 0.45,
+        ease: 'power3.in',
+        stagger: 0.02,
+        onComplete: () => old.remove(),
+      });
+    }
     gsap.fromTo(
       w.children,
       { yPercent: 105 * dir, rotate: 4 * dir },
-      { yPercent: 0, rotate: 0, duration: first ? 1.3 : 0.95, ease: 'expo.out', stagger: 0.04, delay: first ? 0.25 : 0.16 },
+      { yPercent: 0, rotate: 0, duration: first ? 1.3 : 0.95, ease: 'expo.out', stagger: 0.04, delay: first ? 0.1 : 0.14 },
     );
   }
 
@@ -134,16 +147,20 @@ export function initHero({ lenis, reduce }) {
     roll(el.l2, d.l2, dir, 0.1);
     roll(el.price, d.price, dir, 0.14);
     gsap.killTweensOf(el.desc);
-    gsap.to(el.desc, {
-      opacity: 0,
-      y: 8 * dir,
-      duration: 0.22,
-      ease: 'power2.in',
-      onComplete: () => {
-        el.desc.textContent = d.desc;
-        gsap.fromTo(el.desc, { opacity: 0, y: 10 * dir }, { opacity: 1, y: 0, duration: 0.6, ease: 'power3.out' });
-      },
-    });
+    if (reduce) {
+      el.desc.textContent = d.desc;
+    } else {
+      gsap.to(el.desc, {
+        opacity: 0,
+        y: 6 * dir,
+        duration: 0.2,
+        ease: 'power2.in',
+        onComplete: () => {
+          el.desc.textContent = d.desc;
+          gsap.fromTo(el.desc, { opacity: 0, y: 8 * dir }, { opacity: 1, y: 0, duration: 0.55, ease: 'power2.out' });
+        },
+      });
+    }
     setWord(d.word, dir);
     rows.forEach((r, k) => r.classList.toggle('is-on', k === i));
     // keep the neighbours warm
@@ -154,18 +171,21 @@ export function initHero({ lenis, reduce }) {
     const f = p * N;
     const i = Math.min(N - 1, Math.floor(f));
     const local = Math.min(1, f - i);
+    const target = local * (seqs[i].count - 1);
     if (i !== cur) {
       const dir = i > cur ? 1 : -1;
+      // freeze what is on screen, then let it dissolve over the incoming dish
+      sctx.clearRect(0, 0, FW, FH);
+      sctx.drawImage(canvas, 0, 0);
       if (fade) gsap.killTweensOf(fade);
-      fade = { img: drawn, t: 0 };
-      gsap.to(fade, { t: 1, duration: 0.55, ease: 'power2.out', onUpdate: () => (dirty = true) });
+      fade = { t: reduce ? 1 : 0 };
+      if (!reduce) gsap.to(fade, { t: 1, duration: 0.55, ease: 'power2.out', onUpdate: () => (dirty = true) });
       cur = i;
-      show(i, dir);
-    }
-    const next = Math.round(local * (seqs[i].count - 1));
-    if (next !== frame) {
-      frame = next;
+      scrub.jump(target);
       dirty = true;
+      show(i, dir);
+    } else {
+      scrub.set(target);
     }
     bar.style.transform = `scaleX(${p})`;
     badge.style.transform = `rotate(${p * 900}deg)`;
@@ -179,12 +199,24 @@ export function initHero({ lenis, reduce }) {
   });
 
   // ----- entrance -----
-  setWord(DISHES[0].word, 1, true);
-  if (!reduce) {
-    gsap.from('.hero__stage', { opacity: 0, scale: 1.06, duration: 1.6, ease: 'power3.out', delay: 0.1 });
-    gsap.from('.hero__left > *', { opacity: 0, y: 24, duration: 1, ease: 'power3.out', stagger: 0.07, delay: 0.35 });
-    gsap.from('.hero__table > *, .hero__table li', { opacity: 0, x: 18, duration: 0.9, ease: 'power3.out', stagger: 0.04, delay: 0.5 });
-    gsap.from('.hero__foot', { opacity: 0, duration: 1, delay: 0.9 });
-    gsap.from('.nav > *', { opacity: 0, y: -14, duration: 0.9, ease: 'power3.out', stagger: 0.08, delay: 0.2 });
+  // The page opens behind a loader. Everything in the hero starts hidden and open() plays it in
+  // once the loader has gone.
+  const parts = ['.hero__stage', '.hero__left > *', '.hero__table > *', '.hero__table li', '.hero__foot', '.nav > *'];
+  if (!reduce) gsap.set(parts, { opacity: 0 });
+
+  function open() {
+    setWord(DISHES[0].word, 1, true);
+    if (reduce) return;
+    gsap.fromTo('.hero__stage', { opacity: 0, scale: 1.05 }, { opacity: 1, scale: 1, duration: 1.5, ease: 'power3.out' });
+    gsap.fromTo('.hero__left > *', { opacity: 0, y: 18 }, { opacity: 1, y: 0, duration: 0.9, ease: 'power3.out', stagger: 0.06, delay: 0.2 });
+    gsap.fromTo(
+      '.hero__table > *, .hero__table li',
+      { opacity: 0, x: 14 },
+      { opacity: 1, x: 0, duration: 0.8, ease: 'power3.out', stagger: 0.035, delay: 0.35 },
+    );
+    gsap.to('.hero__foot', { opacity: 1, duration: 0.9, delay: 0.7 });
+    gsap.fromTo('.nav > *', { opacity: 0, y: -10 }, { opacity: 1, y: 0, duration: 0.8, ease: 'power3.out', stagger: 0.07, delay: 0.1 });
   }
+
+  return { first: seqs[0], open };
 }
